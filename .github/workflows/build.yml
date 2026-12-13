@@ -1,0 +1,193 @@
+name: Build TWRP (SM-A145F)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Also create a draft GitHub release with this tag (empty = none)
+        default: ""
+        required: false
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: twrp-a145f-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MANIFEST_URL: https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git
+  MANIFEST_BRANCH: twrp-12.1
+  DEVICE_PATH: device/samsung/a14
+  DEVICE_NAME: a14
+  LUNCH_TARGET: twrp_a145f-eng
+  WORKDIR: /mnt/twrp
+  CCACHE_DIR: /tmp/ccache
+  CCACHE_MAXSIZE: 3G
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          sudo mkdir -p "$WORKDIR" "$CCACHE_DIR"
+          sudo chown -R "$USER:$USER" "$WORKDIR" "$CCACHE_DIR"
+          # Soong/kati can exceed runner RAM
+          sudo swapoff -a || true
+          sudo fallocate -l 16G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile >/dev/null
+          sudo swapon /mnt/swapfile
+          df -h / /mnt
+          free -h
+
+      - name: Checkout device tree
+        uses: actions/checkout@v4
+        with:
+          path: device-tree
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs \
+            gnupg gperf imagemagick lib32readline-dev lib32z1-dev libelf-dev liblz4-tool lz4 \
+            libncurses5 libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync \
+            schedtool squashfs-tools xsltproc zip zlib1g-dev python3 python-is-python3 jq
+          mkdir -p ~/bin
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o ~/bin/repo
+          chmod a+x ~/bin/repo
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global color.ui false
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-twrp-12.1-a145f-${{ github.run_id }}
+          restore-keys: ccache-twrp-12.1-a145f-
+
+      - name: Sync TWRP source
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          repo init --depth=1 -u "$MANIFEST_URL" -b "$MANIFEST_BRANCH"
+          # googlesource throttles with transient 5xx errors; retry with
+          # less parallelism instead of failing the whole run
+          for jobs in 8 4 2; do
+            if repo sync -c -j"$jobs" --retry-fetches=5 --force-sync --no-clone-bundle \
+                --no-tags --optimized-fetch --prune; then
+              du -sh .repo
+              exit 0
+            fi
+            echo "::warning::repo sync failed with -j$jobs, retrying"
+            sleep 30
+          done
+          exit 1
+
+      - name: Prepare device tree
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$DEVICE_PATH"
+          rsync -a --delete --exclude .git --exclude .github --exclude stock \
+            "$GITHUB_WORKSPACE/device-tree/" "$DEVICE_PATH/"
+          ls -la "$DEVICE_PATH/prebuilt"
+          du -sh "$DEVICE_PATH"
+
+      - name: Patch recovery sources
+        working-directory: ${{ env.WORKDIR }}/bootable/recovery
+        run: |
+          set -euo pipefail
+          for p in "$GITHUB_WORKSPACE"/device-tree/patches/*.patch; do
+            [ -e "$p" ] || continue
+            name=$(basename "$p")
+            if git apply "$p"; then
+              echo "applied $name"
+            elif git apply --check -R "$p" 2>/dev/null; then
+              echo "already present $name"
+            else
+              echo "::error::$name no longer applies"
+              exit 1
+            fi
+          done
+
+      - name: Build recovery image
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          set -eo pipefail
+          export USE_CCACHE=1
+          export CCACHE_EXEC="$(command -v ccache)"
+          export CCACHE_COMPRESS=1
+          export CCACHE_COMPILERCHECK=content
+          ccache -M "$CCACHE_MAXSIZE"
+          ccache -z
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export LC_ALL=C
+          source build/envsetup.sh
+          lunch "$LUNCH_TARGET"
+          mka -j"$(nproc --all)" --skip-soong-tests recoveryimage
+          ccache -s
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-twrp-12.1-a145f-${{ github.run_id }}
+
+      - name: Package
+        id: package
+        working-directory: ${{ env.WORKDIR }}/out/target/product/${{ env.DEVICE_NAME }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -m1 -oP 'TW_MAIN_VERSION_STR\s+"\K[^"]+' "$WORKDIR/bootable/recovery/variables.h")
+          NAME="twrp-${VERSION}-a145f-$(date -u +%Y%m%d)"
+          mkdir -p "$WORKDIR/dist"
+          cp recovery.img "$WORKDIR/dist/$NAME.img"
+          # Odin: recovery.img only.  The tree does not ship a vbmeta.img; flash
+          # your own disabled-verity vbmeta separately.
+          tar -H ustar -cf "$WORKDIR/dist/$NAME.tar" recovery.img
+          ( cd "$WORKDIR/dist" && md5sum -t "$NAME.tar" >> "$NAME.tar" && mv "$NAME.tar" "$NAME.tar.md5" )
+          ( cd "$WORKDIR/dist" && sha256sum * > SHA256SUMS )
+          ls -la "$WORKDIR/dist"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ env.WORKDIR }}/dist
+          retention-days: 14
+
+      - name: Draft release
+        if: inputs.release_tag != ''
+        working-directory: ${{ env.WORKDIR }}/dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ inputs.release_tag }}" *.tar.md5 *.img SHA256SUMS \
+            -R "${{ github.repository }}" --target "${{ github.sha }}" --draft \
+            --title "${{ inputs.release_tag }}"
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ github.run_id }}
+          path: |
+            ${{ env.WORKDIR }}/out/error.log
+            ${{ env.WORKDIR }}/out/verbose.log.gz
+            ${{ env.WORKDIR }}/out/soong.log
+          if-no-files-found: ignore

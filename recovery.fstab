@@ -1,0 +1,42 @@
+# TWRP fstab for the Samsung Galaxy A14 4G (SM-A145F / s5e3830)
+#
+# Display names, backup and flash flags live in recovery/root/system/etc/twrp.flags.
+# fstab_crypto.sh adds the FBE flags to /data at boot when the firmware has a
+# metadata-encryption key.
+#
+#<src>                          <mnt_point>     <type>  <mnt_flags and options>                                       <fs_mgr_flags>
+
+# Logical partitions (dynamic super; this firmware has no system_ext image)
+system                          /system_root    erofs   ro                                                             wait,logical
+vendor                          /vendor         erofs   ro                                                             wait,logical
+product                         /product        erofs   ro                                                             wait,logical
+odm                             /odm            erofs   ro                                                             wait,logical
+system_dlkm                     /system_dlkm    erofs   ro                                                             wait,logical
+vendor_dlkm                     /vendor_dlkm    erofs   ro                                                             wait,logical
+
+# Samsung / data partitions
+/dev/block/by-name/metadata     /metadata       ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic   wait,check,formattable
+/dev/block/by-name/userdata     /data           f2fs    noatime,nosuid,nodev,discard,usrquota,grpquota,fsync_mode=nobarrier,reserve_root=32768,resgid=5678   wait,check,quota,reservedsize=128M,checkpoint=fs,fscompress,length=-20480
+/dev/block/by-name/cache        /cache          ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic   wait,check,formattable
+/dev/block/by-name/sec_efs      /efs            ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic   wait,check
+/dev/block/by-name/sec_efs      /sec_efs        ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic   wait,check,nofail
+/dev/block/by-name/cpefs        /cpefs          ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic   wait,check,nofail
+/dev/block/by-name/prism        /prism          ext4    ro                                                             wait,nofail
+/dev/block/by-name/optics       /optics         ext4    ro                                                             wait,nofail
+/dev/block/by-name/carrier      /carrier        ext4    ro                                                             wait,nofail
+/dev/block/by-name/hidden       /preload        ext4    ro                                                             wait,nofail
+/dev/block/by-name/keydata      /keydata        ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,journal_checksum,data=ordered,errors=panic   wait,nofail
+/dev/block/by-name/keyrefuge    /keyrefuge      f2fs    noatime,nosuid,nodev,discard                                     wait,nofail
+
+# Raw partitions
+/dev/block/by-name/boot         /boot           emmc    defaults  defaults
+/dev/block/by-name/recovery     /recovery       emmc    defaults  defaults
+/dev/block/by-name/init_boot    /init_boot      emmc    defaults  defaults
+/dev/block/by-name/vendor_boot  /vendor_boot    emmc    defaults  defaults
+/dev/block/by-name/dtbo         /dtbo           emmc    defaults  defaults
+/dev/block/by-name/vbmeta       /vbmeta         emmc    defaults  defaults
+/dev/block/by-name/vbmeta_system /vbmeta_system emmc    defaults  defaults
+/dev/block/by-name/vbmeta_samsung /vbmeta_samsung emmc  defaults  defaults
+/dev/block/by-name/radio        /modem          emmc    defaults  defaults
+/dev/block/by-name/misc         /misc           emmc    defaults  defaults
+/dev/block/by-name/keystorage   /keystorage     emmc    defaults  defaults
