@@ -138,11 +138,15 @@ TARGET_COPY_OUT_ODM := odm
 
 # ---------------------------------------------------------------------------
 # Dynamic partitions (stock super of this firmware)
+#
+# Android 12's build/make has no notion of system_dlkm (it appeared in 13), so
+# it cannot be listed here; the runtime still finds it in the stock super
+# metadata and recovery.fstab mounts it like the other logical partitions.
 # ---------------------------------------------------------------------------
 BOARD_SUPER_PARTITION_SIZE := 7717519360
 BOARD_SUPER_PARTITION_GROUPS := group_basic
 BOARD_GROUP_BASIC_SIZE := 7713325056
-BOARD_GROUP_BASIC_PARTITION_LIST := system vendor product odm system_dlkm vendor_dlkm
+BOARD_GROUP_BASIC_PARTITION_LIST := system vendor product odm vendor_dlkm
 
 # ---------------------------------------------------------------------------
 # AVB

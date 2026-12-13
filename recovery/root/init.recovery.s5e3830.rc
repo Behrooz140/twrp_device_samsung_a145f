@@ -52,6 +52,17 @@ service watchdogd /system/bin/watchdogd 10 20
     oneshot
     seclabel u:r:watchdogd:s0
 
+# Diagnostic helper: dumps display/touch/module/USB/TEE/dmesg info to
+# /sdcard, microSD, /cache and /metadata about 45 s after boot. See
+# system/bin/twrp-diag.sh. Harmless for normal use; remove this block and the
+# script once the device is confirmed working.
+service twrpdiag /system/bin/sh /system/bin/twrp-diag.sh
+    class default
+    oneshot
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
 # The tee-* services are oneshot: one that cannot run on this vendor would
 # otherwise restart every 5 seconds forever.
 # TEEGRIS hashes the exec'd image, so these must not go through the bootstrap linker.

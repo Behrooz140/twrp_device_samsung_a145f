@@ -21,6 +21,7 @@ prebuilt/dtbo.img           stock dtbo partition image (8 MiB partition dump)
 prebuilt/bootimg_version.mk stock os_version / os_patch_level (15.0.0 / 2026-11)
 recovery/root/              ramdisk overlay: init rc, modules, firmware,
                             decrypt/rom-mount helpers, twrp.flags
+recovery/root/system/bin/   helper scripts incl. twrp-diag.sh (boot diagnostics)
 decrypt/                    langsdorff_decrypt + gk_verify (Soong modules)
 patches/                    TWRP source patches (applied to bootable/recovery)
 scripts/extract_stock.py    regenerate all of the above from a stock dump
@@ -125,6 +126,28 @@ The `patches/` directory contains the TWRP-side changes this flow depends on
 logical partition flashing, MTP reopen, fbdev RGBA, ...). See
 `patches/README.md`.
 
+## Diagnostics (`diag.txt`)
+
+About 45 seconds after boot, a oneshot init service
+(`twrpdiag` in `init.recovery.s5e3830.rc`) runs
+`recovery/root/system/bin/twrp-diag.sh`. It writes a `twrp-diag/` folder to the
+first writable location — internal storage, the microSD card, `/cache` or
+`/metadata` — so the files survive a reboot; a volatile copy stays in
+`/tmp/twrp-diag`.
+
+The file to send when reporting a problem is `diag.txt`. It contains: kernel
+cmdline/version and dmesg, loaded modules and the `s3c2410_wdt` parameters,
+input/touch devices and touch-firmware files, display/fb0 and backlight state,
+thermal zones, power supplies, CPU/memory, block devices, raw `misc`/boot
+headers, super logical partitions, mounts, fstab and twrp.flags, USB/OTG state,
+regulator summary, TWRP settings and the TEE/KeyMint decryption flow
+(`/tmp/decrypt.log`, service states, EFS and metadata key). `recovery.log`,
+`logcat.txt`, the previous boot's `last_kmsg`/pstore and the decrypt logs are
+copied next to it.
+
+The helper is read-only apart from its own output folder; delete the `twrpdiag`
+service block and the script for a production build.
+
 ## Notes / limitations
 
 * The recovery kernel is the stock Samsung kernel; no custom kernel features
@@ -134,6 +157,9 @@ logical partition flashing, MTP reopen, fbdev RGBA, ...). See
   partition list is `system vendor product odm system_dlkm vendor_dlkm` (this
   firmware has no separate `system_ext` image, and the stock vbmeta has no
   descriptor for it); logical image flashing is enabled through patch 0008.
+  Android 12's build system does not know `system_dlkm`, so it is absent from
+  `BOARD_GROUP_BASIC_PARTITION_LIST`; TWRP still mounts it at runtime from the
+  device's super metadata via `recovery.fstab`.
 * EROFS is used for the read-only logical partitions (kernel + TWRP support
   both). `/data` is f2fs, `/metadata`/EFS/CACHE are ext4.
 * `prebuilt/vbmeta.img` is not part of this tree. `recovery.img` is signed with
@@ -166,3 +192,13 @@ source build/envsetup.sh && lunch twrp_a145f-eng && mka recoveryimage
 tar بگذارید (دستور در بخش Flashing). این درخت `vbmeta.img` ندارد؛ اگر
 verification روشن است، vbmeta خودتان را با `flags=3` جداگانه فلش کنید. بوت‌لودر
 باید آنلاک باشد و بعد از فلش، مستقیم وارد ریکاوری شوید.
+
+### فایل تشخیصی `diag.txt`
+
+حدود ۴۵ ثانیه بعد از بوت، سرویس `twrpdiag` اسکریپت
+`recovery/root/system/bin/twrp-diag.sh` را اجرا می‌کند و پوشه‌ی `twrp-diag/` را
+روی اولین مقصد قابل‌نوشتن (حافظه داخلی، کارت microSD، `/cache` یا `/metadata`)
+می‌سازد. فایل مهم آن `diag.txt` است و شامل dmesg، ماژول‌ها، تاچ/نمایشگر،
+USB/OTG، رگولاتورها، پارتیشن‌ها و وضعیت رمزگشایی TEE است؛ `recovery.log`,
+`logcat.txt` و لاگ‌های رمزگشایی هم کنارش کپی می‌شوند. برای گزارش باگ، همان
+`diag.txt` کافی است.
